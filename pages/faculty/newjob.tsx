@@ -23,8 +23,11 @@ import moment from "moment";
 import { useRouter } from "next/router";
 import UpdatePropertyImagePreview from "@/components/ImageUploadWithPreview/ImageUploadWithPreview.component";
 import CheckboxInput from "@/components/FormFields/CheckBoxInput.component";
-import { BellRing, Sparkles, X } from "lucide-react";
+import { BellRing, CheckCircle2, Sparkles, X } from "lucide-react";
 import Modal from "@/components/modal/modal.component";
+import JobAiSuggestionModal, {
+  AppliedJobAiSections,
+} from "@/components/job/JobAiSuggestionModal";
 import ParentChildCat from "@/components/FormFields/parent_child_dropdown";
 import CategorySelector, { transformCategoryData } from "@/components/FormFields/categorySelect";
 import AccordionSelect from "@/components/FormFields/AccordionSelect";
@@ -177,6 +180,12 @@ export default function Newjob() {
     aiSuggestionModalOpen: false,
     aiSelectedSuggestion: null,
     aiDraftDescription: "",
+    aiInitialNotes: "",
+    aiAppliedSections: {
+      about: false,
+      responsibilities: false,
+      qualifications: false,
+    },
     quickKeyResponsibilities: "",
     editorLoadError: "",
   });
@@ -546,12 +555,23 @@ export default function Newjob() {
       try {
         const EditorJS = require("@editorjs/editorjs").default;
         const List = require("@editorjs/list");
+        const Header = require("@editorjs/header");
+        const Table = require("@editorjs/table");
         const editor = new EditorJS({
           holder: qualificationEditorRef.current,
           placeholder: "List required qualifications...",
           tools: {
+            header: {
+              class: Header,
+              inlineToolbar: true,
+              config: { levels: [2, 3, 4], defaultLevel: 3 },
+            },
             list: {
               class: List,
+              inlineToolbar: true,
+            },
+            table: {
+              class: Table,
               inlineToolbar: true,
             },
           },
@@ -573,12 +593,23 @@ export default function Newjob() {
       try {
         const EditorJS = require("@editorjs/editorjs").default;
         const List = require("@editorjs/list");
+        const Header = require("@editorjs/header");
+        const Table = require("@editorjs/table");
         const editor = new EditorJS({
           holder: keyResponsibilityEditorRef.current,
           placeholder: "List key responsibilities...",
           tools: {
+            header: {
+              class: Header,
+              inlineToolbar: true,
+              config: { levels: [2, 3, 4], defaultLevel: 3 },
+            },
             list: {
               class: List,
+              inlineToolbar: true,
+            },
+            table: {
+              class: Table,
               inlineToolbar: true,
             },
           },
@@ -660,14 +691,18 @@ export default function Newjob() {
     const qualificationData = await state.qualificationEditorInstance?.save();
     const jobDescription = (jobDescriptionData?.blocks || [])
       .map((block: any) => {
-        if (block?.data?.text) return String(block.data.text).replace(/<[^>]*>/g, "");
+        if (block?.data?.text) {
+          return String(block.data.text)
+            .replace(/<br\s*\/?>/gi, "\n")
+            .replace(/<[^>]*>/g, "");
+        }
         if (Array.isArray(block?.data?.items)) {
           return block.data.items.map((item: any) => typeof item === "string" ? item : item?.content || "").join("\n");
         }
         return "";
       })
       .filter(Boolean)
-      .join("\n") || state.description;
+      .join("\n\n") || state.description;
 
     try {
       const validation = {
@@ -891,33 +926,214 @@ export default function Newjob() {
     handleFieldChange(field, emptyValue);
   };
 
+  const extractEditorPlainText = async (editorInstance: any): Promise<string> => {
+    try {
+      if (!editorInstance?.save) return "";
+      const data = await editorInstance.save();
+      const blocks = data?.blocks || [];
+      return blocks
+        .map((block: any) => {
+          if (block?.data?.text) {
+            return String(block.data.text)
+              .replace(/<br\s*\/?>/gi, "\n")
+              .replace(/<[^>]*>/g, "")
+              .trim();
+          }
+          if (Array.isArray(block?.data?.items)) {
+            return block.data.items
+              .map((item: any) =>
+                typeof item === "string"
+                  ? item.replace(/<[^>]*>/g, "").trim()
+                  : String(item?.content || "").replace(/<[^>]*>/g, "").trim()
+              )
+              .filter(Boolean)
+              .join("\n");
+          }
+          return "";
+        })
+        .filter(Boolean)
+        .join("\n")
+        .trim();
+    } catch {
+      return "";
+    }
+  };
+
+  const buildAiContext = () => {
+    const institutionLabel =
+      state.institution?.label || state.profile?.institution?.name || "";
+    const collegeLabel =
+      state.college?.label ||
+      state.profile?.college?.college_name ||
+      state.profile?.college?.[0]?.college_name ||
+      "";
+    const departmentLabels = Array.isArray(state.department)
+      ? state.department.map((d: any) => d?.label).filter(Boolean)
+      : state.department?.label
+        ? [state.department.label]
+        : state.profile?.department?.department_name
+          ? [state.profile.department.department_name]
+          : [];
+
+    return {
+      jobRole: state.jobRole?.label || state.title || "",
+      category: state.category?.label || "",
+      institution: institutionLabel,
+      college: collegeLabel,
+      departments: departmentLabels,
+      experience: state.experience?.label || "",
+      salary: state.salary?.label || "",
+      academicResponsibilities: (state.academicResponsibility || [])
+        .map((item: any) => item?.label)
+        .filter(Boolean),
+      numberOfOpenings: state.numberOfOpenings || "",
+      immediateHiring: Boolean(state.immediateHiring),
+      contactEmail: state.alternativeEmail || "",
+      prompt: state.aiPrompt?.trim() || "",
+    };
+  };
+
+  const openAiSuggestionModal = async () => {
+    const existingQualText = await extractEditorPlainText(
+      state.qualificationEditorInstance
+    );
+    setState({
+      aiInitialNotes: existingQualText,
+      aiSuggestionModalOpen: true,
+    });
+  };
+
+  const renderAboutToEditor = (text: string) => {
+    if (!text || !state.editorInstance?.render) return;
+    const paragraphs = text
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const blocks = (paragraphs.length ? paragraphs : [text.trim()]).map(
+      (paragraph) => ({
+        type: "paragraph",
+        data: { text: paragraph.replace(/\n/g, "<br>") },
+      })
+    );
+    Promise.resolve(state.editorInstance.render({ blocks })).catch(
+      (error: any) => console.error("Unable to apply job description", error)
+    );
+  };
+
+  const renderListToEditor = (editorInstance: any, items: string[]) => {
+    if (!items.length || !editorInstance?.render) return;
+    Promise.resolve(
+      editorInstance.render({
+        blocks: [
+          {
+            type: "list",
+            data: {
+              style: "unordered",
+              items,
+            },
+          },
+        ],
+      })
+    ).catch((error: any) => console.error("Unable to render list items", error));
+  };
+
+  const handleApplyAiSections = (sections: AppliedJobAiSections) => {
+    const nextApplied = {
+      ...(state.aiAppliedSections || {
+        about: false,
+        responsibilities: false,
+        qualifications: false,
+      }),
+    };
+    const nextError = { ...(state.error || {}) };
+    const nextState: any = {};
+
+    if (sections.includeAbout && sections.aboutTheRole) {
+      nextState.description = sections.aboutTheRole;
+      renderAboutToEditor(sections.aboutTheRole);
+      nextApplied.about = true;
+      nextError.description = undefined;
+    }
+
+    if (
+      sections.includeResponsibilities &&
+      (sections.keyResponsibilitiesData?.blocks?.length ||
+        sections.keyResponsibilities.length > 0)
+    ) {
+      nextState.quickKeyResponsibilities =
+        sections.keyResponsibilities.join("\n");
+      if (
+        sections.keyResponsibilitiesData?.blocks?.length &&
+        state.keyResponsibilityEditorInstance?.render
+      ) {
+        Promise.resolve(
+          state.keyResponsibilityEditorInstance.render(
+            sections.keyResponsibilitiesData
+          )
+        ).catch((error: any) =>
+          console.error("Unable to apply key responsibilities", error)
+        );
+      } else {
+        renderListToEditor(
+          state.keyResponsibilityEditorInstance,
+          sections.keyResponsibilities
+        );
+      }
+      nextApplied.responsibilities = true;
+      nextError.keyResponsibility = undefined;
+    }
+
+    if (
+      sections.includeQualifications &&
+      (sections.qualificationsData?.blocks?.length ||
+        sections.qualifications.length > 0)
+    ) {
+      if (
+        sections.qualificationsData?.blocks?.length &&
+        state.qualificationEditorInstance?.render
+      ) {
+        Promise.resolve(
+          state.qualificationEditorInstance.render(sections.qualificationsData)
+        ).catch((error: any) =>
+          console.error("Unable to apply qualifications", error)
+        );
+      } else {
+        renderListToEditor(
+          state.qualificationEditorInstance,
+          sections.qualifications
+        );
+      }
+      nextApplied.qualifications = true;
+      nextError.qualification = undefined;
+    }
+
+    setState({
+      ...nextState,
+      aiAppliedSections: nextApplied,
+      error: nextError,
+    });
+    Success("AI suggestions applied. Review/edit anytime and submit the job.");
+  };
+
   const generateJobSuggestions = async () => {
     const prompt = state.aiPrompt.trim();
-    if (!prompt) {
-      setState({ aiError: "Describe the opening before generating suggestions." });
+    if (!prompt && !state.jobRole?.label) {
+      setState({ aiError: "Select a job role or describe the opening first." });
       return;
     }
 
     setState({ aiLoading: true, aiError: "", aiSuggestions: [] });
     try {
-      const response = await fetch("/api/mistral-job-suggestions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data?.error || "Unable to generate suggestions.");
-      const suggestions = data.suggestions || [];
-      const firstSuggestion = suggestions[0] || null;
+      const existingQualText = await extractEditorPlainText(
+        state.qualificationEditorInstance
+      );
       setState({
-        aiSuggestions: suggestions,
-        aiSelectedSuggestion: firstSuggestion,
-        aiDraftDescription: firstSuggestion?.description || "",
-        aiSuggestionModalOpen: suggestions.length > 0,
+        aiInitialNotes: existingQualText,
+        aiSuggestionModalOpen: true,
         aiLoading: false,
       });
     } catch (error: any) {
-      setState({ aiLoading: false, aiError: error?.message || "Unable to generate suggestions." });
+      setState({ aiLoading: false, aiError: error?.message || "Unable to open suggestions." });
     }
   };
 
@@ -931,30 +1147,16 @@ export default function Newjob() {
       ...(matchingRole ? { jobRole: matchingRole } : {}),
     });
 
-    if (description && state.editorInstance?.render) {
-      Promise.resolve(
-        state.editorInstance.render({
-          blocks: [{ type: "paragraph", data: { text: description.replace(/\n/g, "<br>") } }],
-        })
-      ).catch((error: any) => console.error("Unable to apply job description", error));
+    if (description) {
+      renderAboutToEditor(description);
     }
 
-    const responsibilities = Array.isArray(suggestion.highlights)
-      ? suggestion.highlights.filter(Boolean)
+    const responsibilities = Array.isArray(suggestion.keyResponsibilities || suggestion.highlights)
+      ? (suggestion.keyResponsibilities || suggestion.highlights).filter(Boolean)
       : [];
     setState({ quickKeyResponsibilities: responsibilities.join("\n") });
-    if (responsibilities.length && state.keyResponsibilityEditorInstance?.render) {
-      Promise.resolve(
-        state.keyResponsibilityEditorInstance.render({
-          blocks: [{
-            type: "list",
-            data: {
-              style: "unordered",
-              items: responsibilities.map((item: string) => ({ content: item, items: [] })),
-            },
-          }],
-        })
-      ).catch((error: any) => console.error("Unable to apply key responsibilities", error));
+    if (responsibilities.length) {
+      renderListToEditor(state.keyResponsibilityEditorInstance, responsibilities);
     }
   };
 
@@ -963,19 +1165,9 @@ export default function Newjob() {
       .split("\n")
       .map((item: string) => item.trim())
       .filter(Boolean);
-    if (!responsibilities.length || !state.keyResponsibilityEditorInstance?.render) return;
+    if (!responsibilities.length) return;
 
-    Promise.resolve(
-      state.keyResponsibilityEditorInstance.render({
-        blocks: [{
-          type: "list",
-          data: {
-            style: "unordered",
-            items: responsibilities.map((item: string) => ({ content: item, items: [] })),
-          },
-        }],
-      })
-    ).catch((error: any) => console.error("Unable to update key responsibilities", error));
+    renderListToEditor(state.keyResponsibilityEditorInstance, responsibilities);
   };
 
   const seoCategoryList = async () => {
@@ -1210,7 +1402,7 @@ export default function Newjob() {
     }
   };
 
- 
+
 
   return (
     <div className="min-h-screen dark:from-gray-900 dark:to-gray-800">
@@ -1231,6 +1423,14 @@ export default function Newjob() {
         .ce-inline-toolbar {
           z-index: 40 !important;
         }
+        #qualificationEditor .ce-toolbar__settings-btn,
+        #jobDescriptionEditor .ce-toolbar__settings-btn,
+        #keyResponsibilityEditor .ce-toolbar__settings-btn,
+        #qualificationEditor .ce-settings,
+        #jobDescriptionEditor .ce-settings,
+        #keyResponsibilityEditor .ce-settings {
+          display: none !important;
+        }
       `}</style>
       {/* Header */}
       <div className=" z-10">
@@ -1245,12 +1445,11 @@ export default function Newjob() {
             </div>
             {/* <button
               type="button"
-              onClick={() => setState({ aiAssistantOpen: !state.aiAssistantOpen })}
+              onClick={openAiSuggestionModal}
               className="inline-flex items-center gap-2 rounded-lg bg-dblue px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
-              aria-expanded={state.aiAssistantOpen}
             >
               <Sparkles className="h-4 w-4" />
-              AI create job
+              AI Suggestions
             </button> */}
           </div>
         </div>
@@ -1265,28 +1464,25 @@ export default function Newjob() {
               onClick={() => scrollToSection(section1Ref)}
             >
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${
-                  state.activeStep >= 1
+                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 1
                     ? "bg-dblue text-white"
                     : "bg-gray-200 text-gray-600"
-                }`}
+                  }`}
               >
                 {state.activeStep > 1 ? "✓" : "1"}
               </div>
               <div className="ml-2 hidden lg:block">
                 <p
-                  className={`text-xs font-semibold ${
-                    state.activeStep >= 1 ? "text-gray-900" : "text-gray-500"
-                  }`}
+                  className={`text-xs font-semibold ${state.activeStep >= 1 ? "text-gray-900" : "text-gray-500"
+                    }`}
                 >
                   Basic
                 </p>
               </div>
             </div>
             <div
-              className={`mx-2 h-1 flex-1 ${
-                state.activeStep >= 2 ? "bg-dblue" : "bg-gray-200"
-              }`}
+              className={`mx-2 h-1 flex-1 ${state.activeStep >= 2 ? "bg-dblue" : "bg-gray-200"
+                }`}
             ></div>
 
             <div
@@ -1294,28 +1490,25 @@ export default function Newjob() {
               onClick={() => scrollToSection(section2Ref)}
             >
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${
-                  state.activeStep >= 2
+                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 2
                     ? "bg-dblue text-white"
                     : "bg-gray-200 text-gray-600"
-                }`}
+                  }`}
               >
                 {state.activeStep > 2 ? "✓" : "2"}
               </div>
               <div className="ml-2 hidden lg:block">
                 <p
-                  className={`text-xs font-semibold ${
-                    state.activeStep >= 2 ? "text-gray-900" : "text-gray-500"
-                  }`}
+                  className={`text-xs font-semibold ${state.activeStep >= 2 ? "text-gray-900" : "text-gray-500"
+                    }`}
                 >
                   Details
                 </p>
               </div>
             </div>
             <div
-              className={`mx-2 h-1 flex-1 ${
-                state.activeStep >= 3 ? "bg-dblue" : "bg-gray-200"
-              }`}
+              className={`mx-2 h-1 flex-1 ${state.activeStep >= 3 ? "bg-dblue" : "bg-gray-200"
+                }`}
             ></div>
 
             <div
@@ -1323,28 +1516,25 @@ export default function Newjob() {
               onClick={() => scrollToSection(section3Ref)}
             >
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${
-                  state.activeStep >= 3
+                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 3
                     ? "bg-dblue text-white"
                     : "bg-gray-200 text-gray-600"
-                }`}
+                  }`}
               >
                 {state.activeStep > 3 ? "✓" : "3"}
               </div>
               <div className="ml-2 hidden lg:block">
                 <p
-                  className={`text-xs font-semibold ${
-                    state.activeStep >= 3 ? "text-gray-900" : "text-gray-500"
-                  }`}
+                  className={`text-xs font-semibold ${state.activeStep >= 3 ? "text-gray-900" : "text-gray-500"
+                    }`}
                 >
                   Description
                 </p>
               </div>
             </div>
             <div
-              className={`mx-2 h-1 flex-1 ${
-                state.activeStep >= 4 ? "bg-dblue" : "bg-gray-200"
-              }`}
+              className={`mx-2 h-1 flex-1 ${state.activeStep >= 4 ? "bg-dblue" : "bg-gray-200"
+                }`}
             ></div>
 
             <div
@@ -1352,47 +1542,42 @@ export default function Newjob() {
               onClick={() => scrollToSection(section4Ref)}
             >
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${
-                  state.activeStep >= 4
+                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 4
                     ? "bg-dblue text-white"
                     : "bg-gray-200 text-gray-600"
-                }`}
+                  }`}
               >
                 {state.activeStep > 4 ? "✓" : "4"}
               </div>
               <div className="ml-2 hidden lg:block">
                 <p
-                  className={`text-xs font-semibold ${
-                    state.activeStep >= 4 ? "text-gray-900" : "text-gray-500"
-                  }`}
+                  className={`text-xs font-semibold ${state.activeStep >= 4 ? "text-gray-900" : "text-gray-500"
+                    }`}
                 >
                   Responsibility
                 </p>
               </div>
             </div>
             <div
-              className={`mx-2 h-1 flex-1 ${
-                state.activeStep >= 5 ? "bg-dblue" : "bg-gray-200"
-              }`}
+              className={`mx-2 h-1 flex-1 ${state.activeStep >= 5 ? "bg-dblue" : "bg-gray-200"
+                }`}
             ></div>
             <div
               className="flex flex-1 cursor-pointer items-center"
               onClick={() => scrollToSection(section5Ref)}
             >
               <div
-                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${
-                  state.activeStep >= 5
+                className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 5
                     ? "bg-dblue text-white"
                     : "bg-gray-200 text-gray-600"
-                }`}
+                  }`}
               >
                 {state.activeStep > 5 ? "✓" : "5"}
               </div>
               <div className="ml-2 hidden lg:block">
                 <p
-                  className={`text-xs font-semibold ${
-                    state.activeStep >= 5 ? "text-gray-900" : "text-gray-500"
-                  }`}
+                  className={`text-xs font-semibold ${state.activeStep >= 5 ? "text-gray-900" : "text-gray-500"
+                    }`}
                 >
                   SEO
                 </p>
@@ -1475,7 +1660,7 @@ export default function Newjob() {
                         state.jobRoleNext &&
                         jobRoleList(state.jobRolePage + 1, "", true)
                       }
-                      // isMulti={true}
+                    // isMulti={true}
                     />
 
                     <CustomSelect
@@ -1593,7 +1778,7 @@ export default function Newjob() {
                           title="Institution"
                           placeholder="Institution"
                           value={state.profile?.institution?.name}
-                          onChange={(e) => {}}
+                          onChange={(e) => { }}
                           disabled
                         />
                         <CustomSelect
@@ -1644,7 +1829,7 @@ export default function Newjob() {
                           title="Institution"
                           placeholder="Institution"
                           value={state.profile?.institution?.name}
-                          onChange={(e) => {}}
+                          onChange={(e) => { }}
                           disabled
                         />
                         {state.profile?.college?.length > 0 ? (
@@ -1677,7 +1862,7 @@ export default function Newjob() {
                             title="College"
                             placeholder="College"
                             value={state.profile?.college?.college_name}
-                            onChange={(e) => {}}
+                            onChange={(e) => { }}
                             disabled
                           />
                         )}
@@ -1709,21 +1894,21 @@ export default function Newjob() {
                           title="Institution"
                           placeholder="Institution"
                           value={state.profile?.institution?.name}
-                          onChange={(e) => {}}
+                          onChange={(e) => { }}
                           disabled
                         />
                         <TextInput
                           title="College"
                           placeholder="College"
                           value={state.profile?.college?.[0]?.college_name}
-                          onChange={(e) => {}}
+                          onChange={(e) => { }}
                           disabled
                         />
                         <TextInput
                           title="Department"
                           placeholder="Department"
                           value={state.profile?.department?.department_name}
-                          onChange={(e) => {}}
+                          onChange={(e) => { }}
                           disabled
                         />
                       </>
@@ -1747,7 +1932,7 @@ export default function Newjob() {
                       onChange={(option) => handleFieldChange("salary", option)}
                       error={state.error?.salary}
                       isClearable={true}
-                      // required
+                    // required
                     />
 
                     {/* <CustomSelect
@@ -1895,9 +2080,43 @@ export default function Newjob() {
                     />
                   </div>
 
+                  {/* AI Suggestions Banner */}
+                  <div className="mt-6 flex flex-col gap-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#243f90] text-white shadow-sm">
+                        <Sparkles className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-semibold text-gray-900">
+                          Generate Job Content with AI
+                        </h3>
+                        <p className="mt-0.5 text-xs text-gray-600">
+                          Entered the client&apos;s basic details? Generate, choose, and edit{" "}
+                          <span className="font-semibold text-gray-800">About the Role</span>,{" "}
+                          <span className="font-semibold text-gray-800">Key Responsibilities</span>, and{" "}
+                          <span className="font-semibold text-gray-800">Qualifications</span> in one click.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openAiSuggestionModal}
+                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#243f90] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1d3478]"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      AI Suggestions
+                    </button>
+                  </div>
+
                   <div className="mt-5">
                     <h2 className="flex items-center gap-2 text-sm font-bold text-[#374151] ">
                       Qualification
+                      {state.aiAppliedSections?.qualifications && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                          <CheckCircle2 className="h-3 w-3" />
+                          AI applied
+                        </span>
+                      )}
                     </h2>
 
                     <div className="pt-2">
@@ -2019,6 +2238,15 @@ export default function Newjob() {
                       />
                     </svg>
                     Job Description
+                    <span className="text-xs font-normal text-gray-500">
+                      (About the Role)
+                    </span>
+                    {state.aiAppliedSections?.about && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                        <CheckCircle2 className="h-3 w-3" />
+                        AI applied
+                      </span>
+                    )}
                   </h2>
                 </div>
                 <div className="p-6">
@@ -2058,6 +2286,12 @@ export default function Newjob() {
                       />
                     </svg>
                     Key Responsibility
+                    {state.aiAppliedSections?.responsibilities && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                        <CheckCircle2 className="h-3 w-3" />
+                        AI applied
+                      </span>
+                    )}
                   </h2>
                 </div>
                 <div className="p-6">
@@ -2168,16 +2402,16 @@ export default function Newjob() {
         <aside className={`space-y-4 py-4 ${state.aiAssistantOpen ? "xl:col-span-1" : ""}`}>
           {state.aiAssistantOpen && (
             <div className="sticky top-32 overflow-hidden rounded-xl border border-indigo-100 bg-white shadow-lg">              <div className="flex items-start justify-between bg-gradient-to-r from-[#243f90] to-[#506ee8] px-5 py-4 text-white">
-                <div>
-                  <div className="flex items-center gap-2 font-semibold">
-                    <Sparkles className="h-4 w-4" /> Quick job creator
-                  </div>
-                  <p className="mt-1 text-xs text-indigo-100">Choose answers instead of filling every field.</p>
+              <div>
+                <div className="flex items-center gap-2 font-semibold">
+                  <Sparkles className="h-4 w-4" /> Quick job creator
                 </div>
-                <button type="button" onClick={() => setState({ aiAssistantOpen: false })} className="rounded p-1 hover:bg-white/15" aria-label="Close AI job creator">
-                  <X className="h-4 w-4" />
-                </button>
+                <p className="mt-1 text-xs text-indigo-100">Choose answers instead of filling every field.</p>
               </div>
+              <button type="button" onClick={() => setState({ aiAssistantOpen: false })} className="rounded p-1 hover:bg-white/15" aria-label="Close AI job creator">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
               <div className="max-h-[calc(100vh-10rem)] space-y-5 overflow-y-auto p-5">
                 <div>
@@ -2370,68 +2604,12 @@ export default function Newjob() {
         )}
       />
 
-      <Modal
-        closeIcon
-        maxWidth="max-w-2xl"
-        subTitle="Mistral job suggestions"
+      <JobAiSuggestionModal
         open={state.aiSuggestionModalOpen}
         close={() => setState({ aiSuggestionModalOpen: false })}
-        renderComponent={() => (
-          <div className="space-y-5">
-            <p className="text-sm text-gray-600">Choose a suggestion, then edit the final job description before applying it to the form.</p>
-
-            <fieldset className="space-y-3">
-              <legend className="text-sm font-semibold text-gray-800">Suggestions</legend>
-              {(state.aiSuggestions || []).map((suggestion: any, index: number) => {
-                const selected = state.aiSelectedSuggestion?.title === suggestion.title && state.aiSelectedSuggestion?.role === suggestion.role;
-                return (
-                  <label key={`${suggestion.title}-${index}`} className={`block cursor-pointer rounded-lg border p-4 transition ${selected ? "border-[#243f90] bg-indigo-50" : "border-gray-200 bg-white hover:border-indigo-200"}`}>
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="radio"
-                        name="mistral-suggestion"
-                        checked={selected}
-                        onChange={() => setState({ aiSelectedSuggestion: suggestion, aiDraftDescription: suggestion.description || "" })}
-                        className="mt-1 h-4 w-4 text-[#243f90] focus:ring-[#243f90]"
-                      />
-                      <div>
-                        <p className="font-semibold text-gray-900">{suggestion.title}</p>
-                        {suggestion.role && <p className="mt-0.5 text-xs text-indigo-700">Suggested role: {suggestion.role}</p>}
-                        {suggestion.highlights?.length > 0 && <p className="mt-2 text-xs leading-5 text-gray-600">{suggestion.highlights.join(" · ")}</p>}
-                      </div>
-                    </div>
-                  </label>
-                );
-              })}
-            </fieldset>
-
-            <div>
-              <label className="text-sm font-semibold text-gray-800">Final job description</label>
-              <p className="mt-1 text-xs text-gray-500">HR can edit this before applying it.</p>
-              <textarea
-                rows={8}
-                value={state.aiDraftDescription}
-                onChange={(e) => setState({ aiDraftDescription: e.target.value })}
-                className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none focus:border-[#506ee8] focus:ring-2 focus:ring-indigo-100"
-              />
-            </div>
-
-            <div className="flex justify-end gap-3">
-              <button type="button" onClick={() => setState({ aiSuggestionModalOpen: false })} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
-              <button
-                type="button"
-                disabled={!state.aiSelectedSuggestion}
-                onClick={() => {
-                  applyJobSuggestion(state.aiSelectedSuggestion, state.aiDraftDescription);
-                  setState({ aiSuggestionModalOpen: false });
-                }}
-                className="rounded-lg bg-[#243f90] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1d3478] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                Apply to job form
-              </button>
-            </div>
-          </div>
-        )}
+        context={buildAiContext()}
+        initialNotes={state.aiInitialNotes}
+        onApply={handleApplyAiSections}
       />
 
       <Modal

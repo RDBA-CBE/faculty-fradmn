@@ -23,13 +23,16 @@ import { useRouter } from "next/router";
 import UpdatePropertyImagePreview from "@/components/ImageUploadWithPreview/ImageUploadWithPreview.component";
 import CheckboxInput from "@/components/FormFields/CheckBoxInput.component";
 import IconLoader from "@/components/Icon/IconLoader";
-import { BellRing } from "lucide-react";
+import { BellRing, CheckCircle2, Sparkles } from "lucide-react";
 import ParentChildCat, {
   transformToGroupedOptions,
 } from "@/components/FormFields/parent_child_dropdown";
 import CategorySelector, { transformCategoryData } from "@/components/FormFields/categorySelect";
 import AccordionSelect from "@/components/FormFields/AccordionSelect";
 import Modal from "@/components/modal/modal.component";
+import JobAiSuggestionModal, {
+  AppliedJobAiSections,
+} from "@/components/job/JobAiSuggestionModal";
 
 export default function UpdateJob() {
   const router = useRouter();
@@ -115,6 +118,18 @@ export default function UpdateJob() {
     editItem: null,
     catTitle: "",
     canonical_url: "",
+    aiSuggestionModalOpen: false,
+    aiInitialNotes: "",
+    aiExistingContent: {
+      about: "",
+      responsibilitiesData: null,
+      qualificationsData: null,
+    },
+    aiAppliedSections: {
+      about: false,
+      responsibilities: false,
+      qualifications: false,
+    },
     // meta_title: "",
     // meta_description: "",
   });
@@ -692,8 +707,17 @@ export default function UpdateJob() {
           data: state.qualificationData,
           placeholder: "List required qualifications...",
           tools: {
+            header: {
+              class: require("@editorjs/header"),
+              inlineToolbar: true,
+              config: { levels: [2, 3, 4], defaultLevel: 3 },
+            },
             list: {
               class: require("@editorjs/list"),
+              inlineToolbar: true,
+            },
+            table: {
+              class: require("@editorjs/table"),
               inlineToolbar: true,
             },
           },
@@ -716,8 +740,17 @@ export default function UpdateJob() {
           data: state.responsibilityData,
           placeholder: "List key responsibilities...",
           tools: {
+            header: {
+              class: require("@editorjs/header"),
+              inlineToolbar: true,
+              config: { levels: [2, 3, 4], defaultLevel: 3 },
+            },
             list: {
               class: require("@editorjs/list"),
+              inlineToolbar: true,
+            },
+            table: {
+              class: require("@editorjs/table"),
               inlineToolbar: true,
             },
           },
@@ -968,6 +1001,183 @@ export default function UpdateJob() {
       }
       setState({ btnLoading: false });
     }
+  };
+
+  const extractEditorPlainText = async (editorInstance: any): Promise<string> => {
+    try {
+      if (!editorInstance?.save) return "";
+      const data = await editorInstance.save();
+      const blocks = data?.blocks || [];
+      return blocks
+        .map((block: any) => {
+          if (block?.data?.text) {
+            return String(block.data.text)
+              .replace(/<br\s*\/?>/gi, "\n")
+              .replace(/<[^>]*>/g, "")
+              .trim();
+          }
+          if (Array.isArray(block?.data?.items)) {
+            return block.data.items
+              .map((item: any) =>
+                typeof item === "string"
+                  ? item.replace(/<[^>]*>/g, "").trim()
+                  : String(item?.content || "").replace(/<[^>]*>/g, "").trim()
+              )
+              .filter(Boolean)
+              .join("\n");
+          }
+          return "";
+        })
+        .filter(Boolean)
+        .join("\n")
+        .trim();
+    } catch {
+      return "";
+    }
+  };
+
+  const buildAiContext = () => {
+    const institutionLabel =
+      state.institution?.label || state.profile?.institution?.name || "";
+    const collegeLabel =
+      state.college?.label ||
+      state.profile?.college?.college_name ||
+      state.profile?.college?.[0]?.college_name ||
+      "";
+    const departmentLabels = Array.isArray(state.department)
+      ? state.department.map((d: any) => d?.label).filter(Boolean)
+      : state.department?.label
+        ? [state.department.label]
+        : state.profile?.department?.department_name
+          ? [state.profile.department.department_name]
+          : [];
+
+    return {
+      jobRole: state.jobRole?.label || state.title || "",
+      category: state.category?.label || "",
+      institution: institutionLabel,
+      college: collegeLabel,
+      departments: departmentLabels,
+      experience: state.experience?.label || "",
+      salary: state.salary?.label || "",
+      academicResponsibilities: (state.academicResponsibility || [])
+        .map((item: any) => item?.label)
+        .filter(Boolean),
+      numberOfOpenings: state.numberOfOpenings || "",
+      immediateHiring: Boolean(state.immediateHiring),
+      contactEmail: state.alternativeEmail || "",
+    };
+  };
+
+  const openAiSuggestionModal = async () => {
+    const [existingQualText, currentRespData, currentQualData] =
+      await Promise.all([
+        extractEditorPlainText(state.qualificationEditorInstance),
+        state.keyResponsibilityEditorInstance?.save?.().catch(() => null),
+        state.qualificationEditorInstance?.save?.().catch(() => null),
+      ]);
+
+    setState({
+      aiInitialNotes: existingQualText,
+      aiExistingContent: {
+        about: state.description || "",
+        responsibilitiesData: currentRespData || state.responsibilityData || null,
+        qualificationsData: currentQualData || state.qualificationData || null,
+      },
+      aiSuggestionModalOpen: true,
+    });
+  };
+
+  const renderListToEditor = (editorInstance: any, items: string[]) => {
+    if (!items.length || !editorInstance?.render) return;
+    Promise.resolve(
+      editorInstance.render({
+        blocks: [
+          {
+            type: "list",
+            data: {
+              style: "unordered",
+              items,
+            },
+          },
+        ],
+      })
+    ).catch((error: any) => console.error("Unable to render list items", error));
+  };
+
+  const handleApplyAiSections = (sections: AppliedJobAiSections) => {
+    const nextApplied = {
+      ...(state.aiAppliedSections || {
+        about: false,
+        responsibilities: false,
+        qualifications: false,
+      }),
+    };
+    const nextError = { ...(state.error || {}) };
+    const nextState: any = {};
+
+    if (sections.includeAbout && sections.aboutTheRole) {
+      nextState.description = sections.aboutTheRole;
+      nextApplied.about = true;
+      nextError.description = undefined;
+    }
+
+    if (
+      sections.includeResponsibilities &&
+      (sections.keyResponsibilitiesData?.blocks?.length ||
+        sections.keyResponsibilities.length > 0)
+    ) {
+      if (
+        sections.keyResponsibilitiesData?.blocks?.length &&
+        state.keyResponsibilityEditorInstance?.render
+      ) {
+        Promise.resolve(
+          state.keyResponsibilityEditorInstance.render(
+            sections.keyResponsibilitiesData
+          )
+        ).catch((error: any) =>
+          console.error("Unable to apply key responsibilities", error)
+        );
+      } else {
+        renderListToEditor(
+          state.keyResponsibilityEditorInstance,
+          sections.keyResponsibilities
+        );
+      }
+      nextApplied.responsibilities = true;
+      nextError.keyResponsibility = undefined;
+    }
+
+    if (
+      sections.includeQualifications &&
+      (sections.qualificationsData?.blocks?.length ||
+        sections.qualifications.length > 0)
+    ) {
+      if (
+        sections.qualificationsData?.blocks?.length &&
+        state.qualificationEditorInstance?.render
+      ) {
+        Promise.resolve(
+          state.qualificationEditorInstance.render(sections.qualificationsData)
+        ).catch((error: any) =>
+          console.error("Unable to apply qualifications", error)
+        );
+      } else {
+        renderListToEditor(
+          state.qualificationEditorInstance,
+          sections.qualifications
+        );
+      }
+      nextApplied.qualifications = true;
+      nextError.qualification = undefined;
+    }
+
+    setState({
+      ...nextState,
+      aiAppliedSections: nextApplied,
+      error: nextError,
+    });
+    Success("AI suggestions applied. Review/edit anytime and update the job.");
   };
 
   const handleFieldChange = (field: string, value: any) => {
@@ -1232,6 +1442,12 @@ export default function UpdateJob() {
         .ce-inline-toolbar {
           z-index: 40 !important;
         }
+        #qualificationEditor .ce-toolbar__settings-btn,
+        #keyResponsibilityEditor .ce-toolbar__settings-btn,
+        #qualificationEditor .ce-settings,
+        #keyResponsibilityEditor .ce-settings {
+          display: none !important;
+        }
       `}</style>
       {/* Header */}
       <div className=" z-10">
@@ -1241,6 +1457,14 @@ export default function UpdateJob() {
               <h1 className="page-ti text-transparent">Update Job Posting</h1>
               <p className="mt-1 text-sm text-gray-500">Update a opportunity</p>
             </div>
+            {/* <button
+              type="button"
+              onClick={openAiSuggestionModal}
+              className="inline-flex items-center gap-2 rounded-lg bg-dblue px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:opacity-90"
+            >
+              <Sparkles className="h-4 w-4" />
+              AI Suggestions
+            </button> */}
           </div>
         </div>
       </div>
@@ -1255,8 +1479,8 @@ export default function UpdateJob() {
             >
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 1
-                    ? "bg-dblue text-white"
-                    : "bg-gray-200 text-gray-600"
+                  ? "bg-dblue text-white"
+                  : "bg-gray-200 text-gray-600"
                   }`}
               >
                 {state.activeStep > 1 ? "✓" : "1"}
@@ -1281,8 +1505,8 @@ export default function UpdateJob() {
             >
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 2
-                    ? "bg-dblue text-white"
-                    : "bg-gray-200 text-gray-600"
+                  ? "bg-dblue text-white"
+                  : "bg-gray-200 text-gray-600"
                   }`}
               >
                 {state.activeStep > 2 ? "✓" : "2"}
@@ -1307,8 +1531,8 @@ export default function UpdateJob() {
             >
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 3
-                    ? "bg-dblue text-white"
-                    : "bg-gray-200 text-gray-600"
+                  ? "bg-dblue text-white"
+                  : "bg-gray-200 text-gray-600"
                   }`}
               >
                 {state.activeStep > 3 ? "✓" : "3"}
@@ -1333,8 +1557,8 @@ export default function UpdateJob() {
             >
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 4
-                    ? "bg-dblue text-white"
-                    : "bg-gray-200 text-gray-600"
+                  ? "bg-dblue text-white"
+                  : "bg-gray-200 text-gray-600"
                   }`}
               >
                 {state.activeStep > 4 ? "✓" : "4"}
@@ -1360,8 +1584,8 @@ export default function UpdateJob() {
             >
               <div
                 className={`flex h-10 w-10 items-center justify-center rounded-full text-sm font-bold transition-all ${state.activeStep >= 5
-                    ? "bg-dblue text-white"
-                    : "bg-gray-200 text-gray-600"
+                  ? "bg-dblue text-white"
+                  : "bg-gray-200 text-gray-600"
                   }`}
               >
                 {state.activeStep > 5 ? "✓" : "5"}
@@ -1862,9 +2086,43 @@ export default function UpdateJob() {
                 />
               </div>
 
+              {/* AI Suggestions Banner */}
+              <div className="mt-6 flex flex-col gap-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#243f90] text-white shadow-sm">
+                    <Sparkles className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900">
+                      Generate Job Content with AI
+                    </h3>
+                    <p className="mt-0.5 text-xs text-gray-600">
+                      Want fresh suggestions? Generate, choose, and edit{" "}
+                      <span className="font-semibold text-gray-800">About the Role</span>,{" "}
+                      <span className="font-semibold text-gray-800">Key Responsibilities</span>, and{" "}
+                      <span className="font-semibold text-gray-800">Qualifications</span> in one click.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={openAiSuggestionModal}
+                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#243f90] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1d3478]"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  AI Suggestions
+                </button>
+              </div>
+
               <div className="mt-5">
                 <h2 className="flex items-center gap-2 text-sm font-bold text-[#374151] ">
                   Qualification
+                  {state.aiAppliedSections?.qualifications && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                      <CheckCircle2 className="h-3 w-3" />
+                      AI applied
+                    </span>
+                  )}
                 </h2>
                 <div className="pt-2">
                   <div className="overflow-hidden rounded-lg border-2 border-dashed border-gray-300 transition-colors">
@@ -1988,6 +2246,15 @@ export default function UpdateJob() {
                     />
                   </svg>
                   Job Description
+                  <span className="text-xs font-normal text-gray-500">
+                    (About the Role)
+                  </span>
+                  {state.aiAppliedSections?.about && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                      <CheckCircle2 className="h-3 w-3" />
+                      AI applied
+                    </span>
+                  )}
                 </h2>
               </div>
               <div className="p-6">
@@ -2026,6 +2293,12 @@ export default function UpdateJob() {
                   />
                 </svg>
                 Key Responsibility
+                {state.aiAppliedSections?.responsibilities && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                    <CheckCircle2 className="h-3 w-3" />
+                    AI applied
+                  </span>
+                )}
               </h2>
             </div>
             <div className="p-6">
@@ -2190,7 +2463,7 @@ export default function UpdateJob() {
           </div> */}
 
           {/* Action Buttons */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
+          <div className="flex flex-col gap-3 pt-4 sm:flex-row sm:justify-end">
             <button
               onClick={() => router.back()}
               type="button"
@@ -2304,6 +2577,16 @@ export default function UpdateJob() {
             </div>
           </div>
         )}
+      />
+
+      <JobAiSuggestionModal
+        open={state.aiSuggestionModalOpen}
+        close={() => setState({ aiSuggestionModalOpen: false })}
+        context={buildAiContext()}
+        initialNotes={state.aiInitialNotes}
+        mode="update"
+        existingContent={state.aiExistingContent}
+        onApply={handleApplyAiSections}
       />
 
       <Modal
