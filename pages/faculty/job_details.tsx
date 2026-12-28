@@ -157,11 +157,10 @@ const JobDetails = () => {
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <span
-                  className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs  ${
-                    job?.is_approved
-                      ? "bg-green-100 text-green-700"
-                      : "bg-yellow-100 text-yellow-700"
-                  }`}
+                  className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs  ${job?.is_approved
+                    ? "bg-green-100 text-green-700"
+                    : "bg-yellow-100 text-yellow-700"
+                    }`}
                 >
                   {job?.is_approved ? (
                     <CheckCircle className="h-4 w-4" />
@@ -171,11 +170,10 @@ const JobDetails = () => {
                   {job?.is_approved ? "Approved" : "Pending"}
                 </span>
                 <span
-                  className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs  ${
-                    job?.priority_display === "urgent"
-                      ? "bg-red-100 text-red-700"
-                      : "bg-gray-100 text-gray-700"
-                  }`}
+                  className={`inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs  ${job?.priority_display === "urgent"
+                    ? "bg-red-100 text-red-700"
+                    : "bg-gray-100 text-gray-700"
+                    }`}
                 >
                   <AlertCircle className="h-4 w-4" />
                   {capitalizeFLetter(job?.priority_display) || "N/A"}
@@ -210,13 +208,82 @@ const JobDetails = () => {
                             key={`${idx}-${i}`}
                             className="flex items-start gap-2"
                           >
-                            <CheckIcon className="text-dyellow" size={16} />
+                            <CheckIcon
+                              className="text-dyellow mt-0.5 shrink-0"
+                              size={16}
+                            />
                             <span
                               className="text-gray-700 dark:text-gray-300"
                               dangerouslySetInnerHTML={{ __html: item }}
                             />
                           </li>
                         ));
+                      }
+                      return null;
+                    })}
+                  </ul>
+                </>
+              )}
+
+              {/* Qualifications */}
+              {job?.new_job_qualification?.blocks?.length > 0 && (
+                <>
+                  <h2 className="mb-2 mt-4 text-lg text-gray-900 dark:text-white">
+                    Qualifications
+                  </h2>
+                  <ul className="space-y-2">
+                    {job.new_job_qualification.blocks.map((block, idx) => {
+                      if (block.type === "list" && Array.isArray(block.data?.items)) {
+                        return block.data.items.map((item, i) => (
+                          <li
+                            key={`${idx}-${i}`}
+                            className="flex items-start gap-2"
+                          >
+                            <CheckIcon
+                              className="text-dyellow mt-0.5 shrink-0"
+                              size={16}
+                            />
+                            <span
+                              className="text-gray-700 dark:text-gray-300"
+                              dangerouslySetInnerHTML={{
+                                __html:
+                                  typeof item === "string"
+                                    ? item
+                                    : item?.content || "",
+                              }}
+                            />
+                          </li>
+                        ));
+                      }
+                      if (block.type === "paragraph" && block.data?.text) {
+                        return (
+                          <li
+                            key={`${idx}-p`}
+                            className="flex items-start gap-2"
+                          >
+                            <CheckIcon
+                              className="text-dyellow mt-0.5 shrink-0"
+                              size={16}
+                            />
+                            <span
+                              className="text-gray-700 dark:text-gray-300"
+                              dangerouslySetInnerHTML={{
+                                __html: block.data.text,
+                              }}
+                            />
+                          </li>
+                        );
+                      }
+                      if (block.type === "header" && block.data?.text) {
+                        return (
+                          <li
+                            key={`${idx}-h`}
+                            className="pt-1 font-semibold text-gray-900 dark:text-white"
+                            dangerouslySetInnerHTML={{
+                              __html: block.data.text,
+                            }}
+                          />
+                        );
                       }
                       return null;
                     })}
@@ -295,14 +362,7 @@ const JobDetails = () => {
                         : "N/A"}
                     </span>
                   </div>
-                  <div className="flex flex-col justify-start">
-                    <span className="flex items-center gap-2 text-gray-600 dark:text-gray-400 ">
-                      <Award className="text-dyellow h-4 w-4" /> Qualification
-                    </span>
-                    <span className=" mt-2 text-gray-900 dark:text-white">
-                      {job?.qualification || "Not specified"}
-                    </span>
-                  </div>
+
                 </div>
               </div>
 
@@ -442,7 +502,7 @@ const JobDetails = () => {
                     className="cursor-pointer text-gray-900 dark:text-white"
                     title={`${row?.first_name} ${row?.last_name}`}
                   >
-                   {row?.department?.length>0 &&  row?.department?.map((d)=>d.name).join(', ')}
+                    {row?.department?.length > 0 && row?.department?.map((d) => d.name).join(', ')}
                   </Link>
                 ),
               },
