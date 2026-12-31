@@ -438,10 +438,11 @@ export default function JobAiSuggestionModal({
         setError("Enter client notes before regenerating.");
         return;
       }
-      if (regenerate && regenerateCountRef.current >= MAX_REGENERATE_COUNT) {
-        setError("Regenerate can be used only 2 times for this job.");
-        return;
-      }
+      // 2-time regenerate limit is temporarily disabled for new job and update job.
+      // if (regenerate && regenerateCountRef.current >= MAX_REGENERATE_COUNT) {
+      //   setError("Regenerate can be used only 2 times for this job.");
+      //   return;
+      // }
       setLoading(true);
       setError("");
       setWarning("");
@@ -673,14 +674,17 @@ export default function JobAiSuggestionModal({
         : selectedQualIdx;
 
   const hasNotes = notes.trim().length > 0;
-  const remainingRegenerates = Math.max(0, MAX_REGENERATE_COUNT - regenerateCount);
-  const canRegenerate = hasNotes && !loading && remainingRegenerates > 0;
-  const regenerateLimitText =
-    remainingRegenerates === 0
-      ? "Regenerate has already been used 2 times for this job."
-      : regenerateCount === 0
-        ? "Regenerate can be used 2 times for this job."
-        : `Regenerate can be used 2 times for this job. ${remainingRegenerates} remaining.`;
+  // 2-time regenerate limit is temporarily disabled for new job and update job.
+  // const remainingRegenerates = Math.max(0, MAX_REGENERATE_COUNT - regenerateCount);
+  // const canRegenerate = hasNotes && !loading && remainingRegenerates > 0;
+  const canRegenerate = hasNotes && !loading;
+  // const regenerateLimitText =
+  //   remainingRegenerates === 0
+  //     ? "Regenerate has already been used 2 times for this job."
+  //     : regenerateCount === 0
+  //       ? "Regenerate can be used 2 times for this job."
+  //       : `Regenerate can be used 2 times for this job. ${remainingRegenerates} remaining.`;
+  const regenerateLimitText = "";
 
   return (
     <Modal
@@ -827,11 +831,13 @@ export default function JobAiSuggestionModal({
                 {warning}
               </p>
             )}
+            {/* 2-time regenerate limit message is temporarily disabled.
             {(showNotesInput || hasNotes) && (
               <p className="mt-2 text-xs font-medium text-amber-800">
                 {regenerateLimitText}
               </p>
             )}
+            */}
           </div>
 
           {/* 2. Compact Common Notes Strip (above the 3 tabs) */}
