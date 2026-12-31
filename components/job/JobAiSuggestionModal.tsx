@@ -277,7 +277,7 @@ export default function JobAiSuggestionModal({
 }: JobAiSuggestionModalProps) {
   const isUpdateMode = mode === "update";
   const [activeTab, setActiveTab] = useState<TabKey>("about");
-  const [notes, setNotes] = useState(initialNotes);
+  const [notes, setNotes] = useState("");
   const [showNotesInput, setShowNotesInput] = useState(false);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -301,14 +301,8 @@ export default function JobAiSuggestionModal({
 
   // Once generated for this job session, never auto-regenerate unless HR clicks Regenerate
   const hasGeneratedOnceRef = useRef<boolean>(false);
-
-  const hasCoreContext = Boolean(
-    context.jobRole ||
-    context.departments?.length ||
-    context.category ||
-    context.college ||
-    notes.trim()
-  );
+  const hasRegeneratedOnceRef = useRef<boolean>(false);
+  const [hasRegeneratedOnce, setHasRegeneratedOnce] = useState(false);
 
   const loadSuggestionsIntoTabs = (list: JobAiSuggestion[]) => {
     const first = list[0];
@@ -330,8 +324,16 @@ export default function JobAiSuggestionModal({
   };
 
   const generate = useCallback(
-    async (customNotes?: string) => {
+    async (customNotes?: string, regenerate = false) => {
       const notesToSend = (customNotes ?? notes).trim();
+      if (regenerate && !notesToSend) {
+        setError("Enter client notes before regenerating.");
+        return;
+      }
+      if (regenerate && hasRegeneratedOnceRef.current) {
+        setError("Regenerate can be used only once for this job.");
+        return;
+      }
       setLoading(true);
       setError("");
       setWarning("");
@@ -343,6 +345,7 @@ export default function JobAiSuggestionModal({
           body: JSON.stringify({
             ...context,
             additionalNotes: notesToSend,
+            regenerate,
           }),
         });
         const data = await response.json();
@@ -362,6 +365,10 @@ export default function JobAiSuggestionModal({
         setWarning(data?.warning || "");
         loadSuggestionsIntoTabs(list);
         hasGeneratedOnceRef.current = true;
+        if (regenerate) {
+          hasRegeneratedOnceRef.current = true;
+          setHasRegeneratedOnce(true);
+        }
       } catch (err: any) {
         setError(err?.message || "Unable to generate suggestions.");
       } finally {
@@ -379,20 +386,19 @@ export default function JobAiSuggestionModal({
     // Keep previous suggestions, notes, and HR edits intact until Regenerate is clicked
     if (hasGeneratedOnceRef.current) return;
 
-    setNotes(initialNotes || "");
+    setNotes("");
     setShowNotesInput(false);
 
     const canAutoRun = Boolean(
       context.jobRole ||
       context.departments?.length ||
       context.category ||
-      context.college ||
-      initialNotes?.trim()
+      context.college
     );
 
     if (canAutoRun) {
       hasGeneratedOnceRef.current = true;
-      generate(initialNotes || "");
+      generate("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -510,6 +516,10 @@ export default function JobAiSuggestionModal({
         : selectedQualIdx;
 
   const hasNotes = notes.trim().length > 0;
+  const canRegenerate = hasNotes && !loading && !hasRegeneratedOnce;
+  const regenerateLimitText = hasRegeneratedOnce
+    ? "Regenerate has already been used once for this job."
+    : "Regenerate can be used only once for this job.";
 
   return (
     <Modal
@@ -627,11 +637,12 @@ export default function JobAiSuggestionModal({
                     <span className="h-1.5 w-1.5 rounded-full bg-[#243f90]" />
                   )}
                 </button>
-                {!showNotesInput && (
+                {hasNotes && !showNotesInput && (
                   <button
                     type="button"
-                    onClick={() => generate()}
-                    disabled={loading || !hasCoreContext}
+                    onClick={() => generate(notes, true)}
+                    disabled={!canRegenerate}
+                    title={regenerateLimitText}
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#243f90] px-3.5 py-1.5 text-[13px] font-semibold text-white transition hover:bg-[#1d3478] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {loading ? (
@@ -639,11 +650,7 @@ export default function JobAiSuggestionModal({
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    {loading
-                      ? "Generating..."
-                      : suggestions.length
-                        ? "Regenerate"
-                        : "Generate"}
+                    {loading ? "Generating..." : "Regenerate"}
                   </button>
                 )}
               </div>
@@ -659,6 +666,11 @@ export default function JobAiSuggestionModal({
                 {warning}
               </p>
             )}
+            {(showNotesInput || hasNotes) && (
+              <p className="mt-2 text-xs font-medium text-amber-800">
+                {regenerateLimitText}
+              </p>
+            )}
           </div>
 
           {/* 2. Compact Common Notes Strip (above the 3 tabs) */}
@@ -666,16 +678,18 @@ export default function JobAiSuggestionModal({
             <div className="shrink-0 border-b border-indigo-100 bg-indigo-50/40 px-5 py-3">
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <label
                       htmlFor="ai-client-notes"
-                      className="text-xs font-semibold text-gray-900"
+                      className="shrink-0 text-xs font-semibold leading-5 text-gray-900"
                     >
                       Client Notes / Special Requirements
                     </label>
-                    <span className="inline-flex items-center gap-1 text-xs text-indigo-800">
-                      <Info className="h-3 w-3 shrink-0 text-[#243f90]" />
-                      Common for all 3 tabs — paste AICTE/UGC norms, Ph.D. rules, or skills.
+                    <span className="inline-flex min-w-0 items-center gap-1 text-xs leading-5 text-indigo-800">
+                      <Info className="h-3.5 w-3.5 shrink-0 text-[#243f90]" />
+                      <span className="leading-5">
+                        Common for all 3 tabs — paste AICTE/UGC norms, Ph.D. rules, or skills.
+                      </span>
                     </span>
                   </div>
                   <textarea
@@ -692,10 +706,11 @@ export default function JobAiSuggestionModal({
                 <button
                   type="button"
                   onClick={() => {
-                    generate(notes);
+                    generate(notes, true);
                     setShowNotesInput(false);
                   }}
-                  disabled={loading || !hasCoreContext}
+                  disabled={!canRegenerate}
+                  title={regenerateLimitText}
                   className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#243f90] px-4 py-2 text-[13px] font-semibold text-white transition hover:bg-[#1d3478] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {loading ? (
@@ -703,11 +718,7 @@ export default function JobAiSuggestionModal({
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  {loading
-                    ? "Generating..."
-                    : suggestions.length
-                      ? "Regenerate with Notes"
-                      : "Generate with Notes"}
+                  {loading ? "Generating..." : "Regenerate"}
                 </button>
               </div>
             </div>

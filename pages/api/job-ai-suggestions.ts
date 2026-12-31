@@ -14,6 +14,7 @@ export interface JobAiContext {
   additionalNotes?: string;
   prompt?: string;
   contactEmail?: string;
+  regenerate?: boolean;
 }
 
 export interface JobAiSuggestion {
@@ -157,7 +158,11 @@ Rules:
 - Put urgency/immediate hiring/openings ONLY in aboutTheRole; NEVER put "Immediate Hiring", salary, or openings count in qualifications.
 - In qualifications, name exact Indian degrees for the dept/category (e.g., B.E./B.Tech & M.E./M.Tech for Engineering, M.Sc./M.A. for Science/Humanities) and Ph.D./NET/SET rules (Ph.D. mandatory for Associate Professor or Professor). Avoid vague filler like "Strong commitment to...".
 - In keyResponsibilities, include research/publications/project guidance if role includes Associate Professor or Professor.
-- Include every Client Note verbatim in qualifications. Include any Extra Duties in keyResponsibilities. Do not invent fake salary/contact info.`;
+- Include every Client Note verbatim in qualifications. Include any Extra Duties in keyResponsibilities. Do not invent fake salary/contact info.${
+    ctx.regenerate
+      ? "\n- This is a regeneration. Create entirely new options from the job details and Client Notes only. Do not copy, rewrite, continue, or reuse any previous suggestion or existing job content."
+      : ""
+  }`;
 };
 
 const inferDegreeGuidance = (
@@ -547,6 +552,7 @@ export default async function handler(
     prompt: typeof body.prompt === "string" ? body.prompt.trim() : "",
     contactEmail:
       typeof body.contactEmail === "string" ? body.contactEmail.trim() : "",
+    regenerate: Boolean(body.regenerate),
   };
 
   const hasMinimumInput =
