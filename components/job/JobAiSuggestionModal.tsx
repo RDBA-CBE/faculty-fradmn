@@ -50,9 +50,73 @@ interface JobAiSuggestionModalProps {
   context: JobAiContext;
   initialNotes?: string;
   mode?: "create" | "update";
+  persistKey?: string;
   existingContent?: ExistingJobContent;
   onApply: (sections: AppliedJobAiSections) => void;
 }
+
+const JOB_AI_STORAGE_PREFIX = "faculty-job-ai:";
+
+type PersistedJobAiState = {
+  suggestions: JobAiSuggestion[];
+  notes: string;
+  source: JobAiResponse["source"] | null;
+  warning: string;
+  selectedAboutIdx: number;
+  selectedRespIdx: number;
+  selectedQualIdx: number;
+  draftAbout: string;
+  respEditorData: any;
+  qualEditorData: any;
+  hasGeneratedOnce: boolean;
+  hasRegeneratedOnce?: boolean;
+  regenerateCount?: number;
+};
+
+const MAX_REGENERATE_COUNT = 2;
+
+const getSavedRegenerateCount = (saved: PersistedJobAiState) => {
+  if (typeof saved.regenerateCount === "number") {
+    return Math.max(0, saved.regenerateCount);
+  }
+  return saved.hasRegeneratedOnce ? 1 : 0;
+};
+
+const getJobAiStorageKey = (persistKey?: string) =>
+  persistKey ? `${JOB_AI_STORAGE_PREFIX}${persistKey}` : "";
+
+export const clearJobAiSession = (persistKey?: string) => {
+  if (typeof window === "undefined" || !persistKey) return;
+  try {
+    localStorage.removeItem(getJobAiStorageKey(persistKey));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const readJobAiSession = (persistKey?: string): PersistedJobAiState | null => {
+  if (typeof window === "undefined" || !persistKey) return null;
+  try {
+    const raw = localStorage.getItem(getJobAiStorageKey(persistKey));
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved?.hasGeneratedOnce || !Array.isArray(saved?.suggestions) || !saved.suggestions.length) {
+      return null;
+    }
+    return saved;
+  } catch {
+    return null;
+  }
+};
+
+const writeJobAiSession = (persistKey: string | undefined, state: PersistedJobAiState) => {
+  if (typeof window === "undefined" || !persistKey) return;
+  try {
+    localStorage.setItem(getJobAiStorageKey(persistKey), JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const getNonEmptyBlocks = (data: any): any[] => {
   const blocks = data?.blocks;
@@ -272,12 +336,13 @@ export default function JobAiSuggestionModal({
   context,
   initialNotes = "",
   mode = "create",
+  persistKey,
   existingContent,
   onApply,
 }: JobAiSuggestionModalProps) {
   const isUpdateMode = mode === "update";
   const [activeTab, setActiveTab] = useState<TabKey>("about");
-  const [notes, setNotes] = useState(initialNotes);
+  const [notes, setNotes] = useState("");
   const [showNotesInput, setShowNotesInput] = useState(false);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -301,14 +366,51 @@ export default function JobAiSuggestionModal({
 
   // Once generated for this job session, never auto-regenerate unless HR clicks Regenerate
   const hasGeneratedOnceRef = useRef<boolean>(false);
+  const regenerateCountRef = useRef<number>(0);
+  const [regenerateCount, setRegenerateCount] = useState(0);
 
-  const hasCoreContext = Boolean(
-    context.jobRole ||
-    context.departments?.length ||
-    context.category ||
-    context.college ||
-    notes.trim()
-  );
+  const persistCurrentSession = (overrides: Partial<PersistedJobAiState> = {}) => {
+    if (!persistKey || !hasGeneratedOnceRef.current) return;
+    const nextSuggestions = overrides.suggestions ?? suggestions;
+    if (!nextSuggestions.length) return;
+    writeJobAiSession(persistKey, {
+      suggestions: nextSuggestions,
+      notes: overrides.notes ?? notes,
+      source: overrides.source ?? source,
+      warning: overrides.warning ?? warning,
+      selectedAboutIdx: overrides.selectedAboutIdx ?? selectedAboutIdx,
+      selectedRespIdx: overrides.selectedRespIdx ?? selectedRespIdx,
+      selectedQualIdx: overrides.selectedQualIdx ?? selectedQualIdx,
+      draftAbout: overrides.draftAbout ?? draftAbout,
+      respEditorData: overrides.respEditorData ?? respEditorData,
+      qualEditorData: overrides.qualEditorData ?? qualEditorData,
+      hasGeneratedOnce: true,
+      regenerateCount: overrides.regenerateCount ?? regenerateCountRef.current,
+      hasRegeneratedOnce:
+        (overrides.regenerateCount ?? regenerateCountRef.current) >=
+        MAX_REGENERATE_COUNT,
+    });
+  };
+
+  const restorePersistedSession = () => {
+    const saved = readJobAiSession(persistKey);
+    if (!saved) return false;
+    setSuggestions(saved.suggestions);
+    setNotes(saved.notes || "");
+    setSource(saved.source || null);
+    setWarning(saved.warning || "");
+    setSelectedAboutIdx(saved.selectedAboutIdx || 0);
+    setSelectedRespIdx(saved.selectedRespIdx || 0);
+    setSelectedQualIdx(saved.selectedQualIdx || 0);
+    setDraftAbout(saved.draftAbout || "");
+    setRespEditorData(saved.respEditorData || null);
+    setQualEditorData(saved.qualEditorData || null);
+    hasGeneratedOnceRef.current = true;
+    const savedCount = getSavedRegenerateCount(saved);
+    regenerateCountRef.current = savedCount;
+    setRegenerateCount(savedCount);
+    return true;
+  };
 
   const loadSuggestionsIntoTabs = (list: JobAiSuggestion[]) => {
     const first = list[0];
@@ -330,8 +432,17 @@ export default function JobAiSuggestionModal({
   };
 
   const generate = useCallback(
-    async (customNotes?: string) => {
+    async (customNotes?: string, regenerate = false) => {
       const notesToSend = (customNotes ?? notes).trim();
+      if (regenerate && !notesToSend) {
+        setError("Enter client notes before regenerating.");
+        return;
+      }
+      // 2-time regenerate limit is temporarily disabled for new job and update job.
+      // if (regenerate && regenerateCountRef.current >= MAX_REGENERATE_COUNT) {
+      //   setError("Regenerate can be used only 2 times for this job.");
+      //   return;
+      // }
       setLoading(true);
       setError("");
       setWarning("");
@@ -343,6 +454,7 @@ export default function JobAiSuggestionModal({
           body: JSON.stringify({
             ...context,
             additionalNotes: notesToSend,
+            regenerate,
           }),
         });
         const data = await response.json();
@@ -357,18 +469,39 @@ export default function JobAiSuggestionModal({
           throw new Error("No suggestions were returned. Please try again.");
         }
 
+        const nextSource = data?.source || "gemini";
+        const nextWarning = data?.warning || "";
         setSuggestions(list);
-        setSource(data?.source || "template");
-        setWarning(data?.warning || "");
+        setSource(nextSource);
+        setWarning(nextWarning);
         loadSuggestionsIntoTabs(list);
         hasGeneratedOnceRef.current = true;
+        if (regenerate) {
+          const nextCount = regenerateCountRef.current + 1;
+          regenerateCountRef.current = nextCount;
+          setRegenerateCount(nextCount);
+        }
+        const first = list[0];
+        persistCurrentSession({
+          suggestions: list,
+          notes: notesToSend,
+          source: nextSource,
+          warning: nextWarning,
+          selectedAboutIdx: 0,
+          selectedRespIdx: 0,
+          selectedQualIdx: 0,
+          draftAbout: first?.aboutTheRole || "",
+          respEditorData: buildListEditorData(first?.keyResponsibilities || []),
+          qualEditorData: buildListEditorData(first?.qualifications || []),
+          regenerateCount: regenerateCountRef.current,
+        });
       } catch (err: any) {
         setError(err?.message || "Unable to generate suggestions.");
       } finally {
         setLoading(false);
       }
     },
-    [context, notes]
+    [context, notes, persistKey]
   );
 
   useEffect(() => {
@@ -379,23 +512,49 @@ export default function JobAiSuggestionModal({
     // Keep previous suggestions, notes, and HR edits intact until Regenerate is clicked
     if (hasGeneratedOnceRef.current) return;
 
-    setNotes(initialNotes || "");
+    if (restorePersistedSession()) {
+      setShowNotesInput(false);
+      return;
+    }
+
+    setNotes("");
     setShowNotesInput(false);
 
     const canAutoRun = Boolean(
       context.jobRole ||
       context.departments?.length ||
       context.category ||
-      context.college ||
-      initialNotes?.trim()
+      context.college
     );
 
     if (canAutoRun) {
       hasGeneratedOnceRef.current = true;
-      generate(initialNotes || "");
+      generate("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, persistKey]);
+
+  useEffect(() => {
+    if (!persistKey || loading || !hasGeneratedOnceRef.current || !suggestions.length) {
+      return;
+    }
+    persistCurrentSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    persistKey,
+    loading,
+    suggestions,
+    notes,
+    source,
+    warning,
+    selectedAboutIdx,
+    selectedRespIdx,
+    selectedQualIdx,
+    draftAbout,
+    respEditorData,
+    qualEditorData,
+    regenerateCount,
+  ]);
 
   const handlePickOption = async (tab: TabKey, idx: number) => {
     const picked = suggestions[idx];
@@ -471,6 +630,11 @@ export default function JobAiSuggestionModal({
         qualificationsData: finalQualData,
         selectedOptionTitle: suggestions[selectedAboutIdx]?.title,
       });
+      persistCurrentSession({
+        respEditorData: finalRespData,
+        qualEditorData: finalQualData,
+        draftAbout: cleanAbout,
+      });
       close();
     } finally {
       setApplying(false);
@@ -510,6 +674,17 @@ export default function JobAiSuggestionModal({
         : selectedQualIdx;
 
   const hasNotes = notes.trim().length > 0;
+  // 2-time regenerate limit is temporarily disabled for new job and update job.
+  // const remainingRegenerates = Math.max(0, MAX_REGENERATE_COUNT - regenerateCount);
+  // const canRegenerate = hasNotes && !loading && remainingRegenerates > 0;
+  const canRegenerate = hasNotes && !loading;
+  // const regenerateLimitText =
+  //   remainingRegenerates === 0
+  //     ? "Regenerate has already been used 2 times for this job."
+  //     : regenerateCount === 0
+  //       ? "Regenerate can be used 2 times for this job."
+  //       : `Regenerate can be used 2 times for this job. ${remainingRegenerates} remaining.`;
+  const regenerateLimitText = "";
 
   return (
     <Modal
@@ -627,11 +802,12 @@ export default function JobAiSuggestionModal({
                     <span className="h-1.5 w-1.5 rounded-full bg-[#243f90]" />
                   )}
                 </button>
-                {!showNotesInput && (
+                {hasNotes && !showNotesInput && (
                   <button
                     type="button"
-                    onClick={() => generate()}
-                    disabled={loading || !hasCoreContext}
+                    onClick={() => generate(notes, true)}
+                    disabled={!canRegenerate}
+                    title={regenerateLimitText}
                     className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#243f90] px-3.5 py-1.5 text-[13px] font-semibold text-white transition hover:bg-[#1d3478] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {loading ? (
@@ -639,11 +815,7 @@ export default function JobAiSuggestionModal({
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    {loading
-                      ? "Generating..."
-                      : suggestions.length
-                        ? "Regenerate"
-                        : "Generate"}
+                    {loading ? "Generating..." : "Regenerate"}
                   </button>
                 )}
               </div>
@@ -659,6 +831,13 @@ export default function JobAiSuggestionModal({
                 {warning}
               </p>
             )}
+            {/* 2-time regenerate limit message is temporarily disabled.
+            {(showNotesInput || hasNotes) && (
+              <p className="mt-2 text-xs font-medium text-amber-800">
+                {regenerateLimitText}
+              </p>
+            )}
+            */}
           </div>
 
           {/* 2. Compact Common Notes Strip (above the 3 tabs) */}
@@ -666,16 +845,18 @@ export default function JobAiSuggestionModal({
             <div className="shrink-0 border-b border-indigo-100 bg-indigo-50/40 px-5 py-3">
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1">
-                  <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <label
                       htmlFor="ai-client-notes"
-                      className="text-xs font-semibold text-gray-900"
+                      className="shrink-0 text-xs font-semibold leading-5 text-gray-900"
                     >
                       Client Notes / Special Requirements
                     </label>
-                    <span className="inline-flex items-center gap-1 text-xs text-indigo-800">
-                      <Info className="h-3 w-3 shrink-0 text-[#243f90]" />
-                      Common for all 3 tabs — paste AICTE/UGC norms, Ph.D. rules, or skills.
+                    <span className="inline-flex min-w-0 items-center gap-1 text-xs leading-5 text-indigo-800">
+                      <Info className="h-3.5 w-3.5 shrink-0 text-[#243f90]" />
+                      <span className="leading-5">
+                        Common for all 3 tabs — paste AICTE/UGC norms, Ph.D. rules, or skills.
+                      </span>
                     </span>
                   </div>
                   <textarea
@@ -692,10 +873,11 @@ export default function JobAiSuggestionModal({
                 <button
                   type="button"
                   onClick={() => {
-                    generate(notes);
+                    generate(notes, true);
                     setShowNotesInput(false);
                   }}
-                  disabled={loading || !hasCoreContext}
+                  disabled={!canRegenerate}
+                  title={regenerateLimitText}
                   className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[#243f90] px-4 py-2 text-[13px] font-semibold text-white transition hover:bg-[#1d3478] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {loading ? (
@@ -703,11 +885,7 @@ export default function JobAiSuggestionModal({
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" />
                   )}
-                  {loading
-                    ? "Generating..."
-                    : suggestions.length
-                      ? "Regenerate with Notes"
-                      : "Generate with Notes"}
+                  {loading ? "Generating..." : "Regenerate"}
                 </button>
               </div>
             </div>
