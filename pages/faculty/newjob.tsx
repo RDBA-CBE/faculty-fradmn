@@ -17,6 +17,7 @@ import TextArea from "@/components/FormFields/TextArea.component";
 import ChipInput from "@/components/FormFields/ChipInput.component";
 import ImageUploadWithPreview from "@/components/ImageUploadWithPreview/ImageUploadWithPreview.component";
 import { CreateNewJob } from "@/utils/validation.utils";
+import { getMissingAiSuggestionFields } from "@/utils/jobAiSuggestions.utils";
 import { Models } from "@/imports/models.import";
 import { EXPERIENCE, FRONTEND_URL, JOB_TYPE, ROLES } from "@/utils/constant.utils";
 import moment from "moment";
@@ -28,6 +29,7 @@ import Modal from "@/components/modal/modal.component";
 import JobAiSuggestionModal, {
   AppliedJobAiSections,
 } from "@/components/job/JobAiSuggestionModal";
+import AiSuggestionBanner from "@/components/job/AiSuggestionBanner";
 import ParentChildCat from "@/components/FormFields/parent_child_dropdown";
 import CategorySelector, { transformCategoryData } from "@/components/FormFields/categorySelect";
 import AccordionSelect from "@/components/FormFields/AccordionSelect";
@@ -682,6 +684,8 @@ export default function Newjob() {
   };
   console.log('✌️state.seoCategory --->', state.seoCategory);
 
+  const missingAiSuggestionFields = getMissingAiSuggestionFields(state);
+  const aiSuggestionsEnabled = missingAiSuggestionFields.length === 0;
 
   const handleSubmit = async () => {
     setState({ btnLoading: true });
@@ -994,6 +998,9 @@ export default function Newjob() {
   };
 
   const openAiSuggestionModal = async () => {
+    if (!aiSuggestionsEnabled) {
+      return;
+    }
     const existingQualText = await extractEditorPlainText(
       state.qualificationEditorInstance
     );
@@ -1116,6 +1123,9 @@ export default function Newjob() {
   };
 
   const generateJobSuggestions = async () => {
+    if (!aiSuggestionsEnabled) {
+      return;
+    }
     const prompt = state.aiPrompt.trim();
     if (!prompt && !state.jobRole?.label) {
       setState({ aiError: "Select a job role or describe the opening first." });
@@ -2080,33 +2090,12 @@ export default function Newjob() {
                     />
                   </div>
 
-                  {/* AI Suggestions Banner */}
-                  <div className="mt-6 flex flex-col gap-3 rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#243f90] text-white shadow-sm">
-                        <Sparkles className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-semibold text-gray-900">
-                          Generate Job Content with AI
-                        </h3>
-                        <p className="mt-0.5 text-xs text-gray-600">
-                          Entered the client&apos;s basic details? Generate, choose, and edit{" "}
-                          <span className="font-semibold text-gray-800">About the Role</span>,{" "}
-                          <span className="font-semibold text-gray-800">Key Responsibilities</span>, and{" "}
-                          <span className="font-semibold text-gray-800">Qualifications</span> in one click.
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={openAiSuggestionModal}
-                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#243f90] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1d3478]"
-                    >
-                      <Sparkles className="h-4 w-4" />
-                      AI Suggestions
-                    </button>
-                  </div>
+                  <AiSuggestionBanner
+                    enabled={aiSuggestionsEnabled}
+                    missingFields={missingAiSuggestionFields}
+                    onOpen={openAiSuggestionModal}
+                    mode="create"
+                  />
 
                   <div className="mt-5">
                     <h2 className="flex items-center gap-2 text-sm font-bold text-[#374151] ">
