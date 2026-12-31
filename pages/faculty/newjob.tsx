@@ -28,6 +28,7 @@ import { BellRing, CheckCircle2, Sparkles, X } from "lucide-react";
 import Modal from "@/components/modal/modal.component";
 import JobAiSuggestionModal, {
   AppliedJobAiSections,
+  clearJobAiSession,
 } from "@/components/job/JobAiSuggestionModal";
 import AiSuggestionBanner from "@/components/job/AiSuggestionBanner";
 import ParentChildCat from "@/components/FormFields/parent_child_dropdown";
@@ -873,6 +874,7 @@ export default function Newjob() {
 
       setState({ error: {} });
       Success("Job created successfully.");
+      clearJobAiSession("create");
       router.back();
       setState({ btnLoading: false });
     } catch (err: any) {
@@ -2598,6 +2600,7 @@ export default function Newjob() {
         close={() => setState({ aiSuggestionModalOpen: false })}
         context={buildAiContext()}
         initialNotes={state.aiInitialNotes}
+        persistKey="create"
         onApply={handleApplyAiSections}
       />
 

@@ -33,6 +33,7 @@ import AccordionSelect from "@/components/FormFields/AccordionSelect";
 import Modal from "@/components/modal/modal.component";
 import JobAiSuggestionModal, {
   AppliedJobAiSections,
+  clearJobAiSession,
 } from "@/components/job/JobAiSuggestionModal";
 import AiSuggestionBanner from "@/components/job/AiSuggestionBanner";
 
@@ -990,6 +991,8 @@ export default function UpdateJob() {
       setState({ error: {} });
       setState({ btnLoading: false });
       Success("Job updated successfully.");
+      const updatedJobId = Array.isArray(id) ? id[0] : id;
+      clearJobAiSession(updatedJobId ? `update:${updatedJobId}` : undefined);
       router.back();
     } catch (err: any) {
       if (err?.inner) {
@@ -2572,6 +2575,11 @@ export default function UpdateJob() {
         context={buildAiContext()}
         initialNotes={state.aiInitialNotes}
         mode="update"
+        persistKey={
+          (Array.isArray(id) ? id[0] : id)
+            ? `update:${Array.isArray(id) ? id[0] : id}`
+            : undefined
+        }
         existingContent={state.aiExistingContent}
         onApply={handleApplyAiSections}
       />

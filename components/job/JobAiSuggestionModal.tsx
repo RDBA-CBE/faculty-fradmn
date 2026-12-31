@@ -50,9 +50,73 @@ interface JobAiSuggestionModalProps {
   context: JobAiContext;
   initialNotes?: string;
   mode?: "create" | "update";
+  persistKey?: string;
   existingContent?: ExistingJobContent;
   onApply: (sections: AppliedJobAiSections) => void;
 }
+
+const JOB_AI_STORAGE_PREFIX = "faculty-job-ai:";
+
+type PersistedJobAiState = {
+  suggestions: JobAiSuggestion[];
+  notes: string;
+  source: JobAiResponse["source"] | null;
+  warning: string;
+  selectedAboutIdx: number;
+  selectedRespIdx: number;
+  selectedQualIdx: number;
+  draftAbout: string;
+  respEditorData: any;
+  qualEditorData: any;
+  hasGeneratedOnce: boolean;
+  hasRegeneratedOnce?: boolean;
+  regenerateCount?: number;
+};
+
+const MAX_REGENERATE_COUNT = 2;
+
+const getSavedRegenerateCount = (saved: PersistedJobAiState) => {
+  if (typeof saved.regenerateCount === "number") {
+    return Math.max(0, saved.regenerateCount);
+  }
+  return saved.hasRegeneratedOnce ? 1 : 0;
+};
+
+const getJobAiStorageKey = (persistKey?: string) =>
+  persistKey ? `${JOB_AI_STORAGE_PREFIX}${persistKey}` : "";
+
+export const clearJobAiSession = (persistKey?: string) => {
+  if (typeof window === "undefined" || !persistKey) return;
+  try {
+    localStorage.removeItem(getJobAiStorageKey(persistKey));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const readJobAiSession = (persistKey?: string): PersistedJobAiState | null => {
+  if (typeof window === "undefined" || !persistKey) return null;
+  try {
+    const raw = localStorage.getItem(getJobAiStorageKey(persistKey));
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved?.hasGeneratedOnce || !Array.isArray(saved?.suggestions) || !saved.suggestions.length) {
+      return null;
+    }
+    return saved;
+  } catch {
+    return null;
+  }
+};
+
+const writeJobAiSession = (persistKey: string | undefined, state: PersistedJobAiState) => {
+  if (typeof window === "undefined" || !persistKey) return;
+  try {
+    localStorage.setItem(getJobAiStorageKey(persistKey), JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+};
 
 const getNonEmptyBlocks = (data: any): any[] => {
   const blocks = data?.blocks;
@@ -272,6 +336,7 @@ export default function JobAiSuggestionModal({
   context,
   initialNotes = "",
   mode = "create",
+  persistKey,
   existingContent,
   onApply,
 }: JobAiSuggestionModalProps) {
@@ -301,8 +366,51 @@ export default function JobAiSuggestionModal({
 
   // Once generated for this job session, never auto-regenerate unless HR clicks Regenerate
   const hasGeneratedOnceRef = useRef<boolean>(false);
-  const hasRegeneratedOnceRef = useRef<boolean>(false);
-  const [hasRegeneratedOnce, setHasRegeneratedOnce] = useState(false);
+  const regenerateCountRef = useRef<number>(0);
+  const [regenerateCount, setRegenerateCount] = useState(0);
+
+  const persistCurrentSession = (overrides: Partial<PersistedJobAiState> = {}) => {
+    if (!persistKey || !hasGeneratedOnceRef.current) return;
+    const nextSuggestions = overrides.suggestions ?? suggestions;
+    if (!nextSuggestions.length) return;
+    writeJobAiSession(persistKey, {
+      suggestions: nextSuggestions,
+      notes: overrides.notes ?? notes,
+      source: overrides.source ?? source,
+      warning: overrides.warning ?? warning,
+      selectedAboutIdx: overrides.selectedAboutIdx ?? selectedAboutIdx,
+      selectedRespIdx: overrides.selectedRespIdx ?? selectedRespIdx,
+      selectedQualIdx: overrides.selectedQualIdx ?? selectedQualIdx,
+      draftAbout: overrides.draftAbout ?? draftAbout,
+      respEditorData: overrides.respEditorData ?? respEditorData,
+      qualEditorData: overrides.qualEditorData ?? qualEditorData,
+      hasGeneratedOnce: true,
+      regenerateCount: overrides.regenerateCount ?? regenerateCountRef.current,
+      hasRegeneratedOnce:
+        (overrides.regenerateCount ?? regenerateCountRef.current) >=
+        MAX_REGENERATE_COUNT,
+    });
+  };
+
+  const restorePersistedSession = () => {
+    const saved = readJobAiSession(persistKey);
+    if (!saved) return false;
+    setSuggestions(saved.suggestions);
+    setNotes(saved.notes || "");
+    setSource(saved.source || null);
+    setWarning(saved.warning || "");
+    setSelectedAboutIdx(saved.selectedAboutIdx || 0);
+    setSelectedRespIdx(saved.selectedRespIdx || 0);
+    setSelectedQualIdx(saved.selectedQualIdx || 0);
+    setDraftAbout(saved.draftAbout || "");
+    setRespEditorData(saved.respEditorData || null);
+    setQualEditorData(saved.qualEditorData || null);
+    hasGeneratedOnceRef.current = true;
+    const savedCount = getSavedRegenerateCount(saved);
+    regenerateCountRef.current = savedCount;
+    setRegenerateCount(savedCount);
+    return true;
+  };
 
   const loadSuggestionsIntoTabs = (list: JobAiSuggestion[]) => {
     const first = list[0];
@@ -330,8 +438,8 @@ export default function JobAiSuggestionModal({
         setError("Enter client notes before regenerating.");
         return;
       }
-      if (regenerate && hasRegeneratedOnceRef.current) {
-        setError("Regenerate can be used only once for this job.");
+      if (regenerate && regenerateCountRef.current >= MAX_REGENERATE_COUNT) {
+        setError("Regenerate can be used only 2 times for this job.");
         return;
       }
       setLoading(true);
@@ -360,22 +468,39 @@ export default function JobAiSuggestionModal({
           throw new Error("No suggestions were returned. Please try again.");
         }
 
+        const nextSource = data?.source || "gemini";
+        const nextWarning = data?.warning || "";
         setSuggestions(list);
-        setSource(data?.source || "template");
-        setWarning(data?.warning || "");
+        setSource(nextSource);
+        setWarning(nextWarning);
         loadSuggestionsIntoTabs(list);
         hasGeneratedOnceRef.current = true;
         if (regenerate) {
-          hasRegeneratedOnceRef.current = true;
-          setHasRegeneratedOnce(true);
+          const nextCount = regenerateCountRef.current + 1;
+          regenerateCountRef.current = nextCount;
+          setRegenerateCount(nextCount);
         }
+        const first = list[0];
+        persistCurrentSession({
+          suggestions: list,
+          notes: notesToSend,
+          source: nextSource,
+          warning: nextWarning,
+          selectedAboutIdx: 0,
+          selectedRespIdx: 0,
+          selectedQualIdx: 0,
+          draftAbout: first?.aboutTheRole || "",
+          respEditorData: buildListEditorData(first?.keyResponsibilities || []),
+          qualEditorData: buildListEditorData(first?.qualifications || []),
+          regenerateCount: regenerateCountRef.current,
+        });
       } catch (err: any) {
         setError(err?.message || "Unable to generate suggestions.");
       } finally {
         setLoading(false);
       }
     },
-    [context, notes]
+    [context, notes, persistKey]
   );
 
   useEffect(() => {
@@ -385,6 +510,11 @@ export default function JobAiSuggestionModal({
 
     // Keep previous suggestions, notes, and HR edits intact until Regenerate is clicked
     if (hasGeneratedOnceRef.current) return;
+
+    if (restorePersistedSession()) {
+      setShowNotesInput(false);
+      return;
+    }
 
     setNotes("");
     setShowNotesInput(false);
@@ -401,7 +531,29 @@ export default function JobAiSuggestionModal({
       generate("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, persistKey]);
+
+  useEffect(() => {
+    if (!persistKey || loading || !hasGeneratedOnceRef.current || !suggestions.length) {
+      return;
+    }
+    persistCurrentSession();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    persistKey,
+    loading,
+    suggestions,
+    notes,
+    source,
+    warning,
+    selectedAboutIdx,
+    selectedRespIdx,
+    selectedQualIdx,
+    draftAbout,
+    respEditorData,
+    qualEditorData,
+    regenerateCount,
+  ]);
 
   const handlePickOption = async (tab: TabKey, idx: number) => {
     const picked = suggestions[idx];
@@ -477,6 +629,11 @@ export default function JobAiSuggestionModal({
         qualificationsData: finalQualData,
         selectedOptionTitle: suggestions[selectedAboutIdx]?.title,
       });
+      persistCurrentSession({
+        respEditorData: finalRespData,
+        qualEditorData: finalQualData,
+        draftAbout: cleanAbout,
+      });
       close();
     } finally {
       setApplying(false);
@@ -516,10 +673,14 @@ export default function JobAiSuggestionModal({
         : selectedQualIdx;
 
   const hasNotes = notes.trim().length > 0;
-  const canRegenerate = hasNotes && !loading && !hasRegeneratedOnce;
-  const regenerateLimitText = hasRegeneratedOnce
-    ? "Regenerate has already been used once for this job."
-    : "Regenerate can be used only once for this job.";
+  const remainingRegenerates = Math.max(0, MAX_REGENERATE_COUNT - regenerateCount);
+  const canRegenerate = hasNotes && !loading && remainingRegenerates > 0;
+  const regenerateLimitText =
+    remainingRegenerates === 0
+      ? "Regenerate has already been used 2 times for this job."
+      : regenerateCount === 0
+        ? "Regenerate can be used 2 times for this job."
+        : `Regenerate can be used 2 times for this job. ${remainingRegenerates} remaining.`;
 
   return (
     <Modal
